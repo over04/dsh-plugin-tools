@@ -1,9 +1,8 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import semver from 'semver'
 
@@ -86,27 +85,6 @@ export function fixtureEnv(root: string, fixture: string, offline: boolean): Nod
     COREPACK_HOME: corepackHome(root), COREPACK_DEFAULT_TO_LATEST: '0', COREPACK_ENABLE_AUTO_PIN: '0',
     ...(offline ? { COREPACK_ENABLE_NETWORK: '0' } : {}),
     GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
-  }
-}
-
-export async function withLock<T>(file: string, work: () => Promise<T>, timeout = 900_000): Promise<T> {
-  await mkdir(dirname(file), { recursive: true })
-  const until = Date.now() + timeout
-  let lease
-  while (!lease) {
-    try { lease = await open(file, 'wx', 0o600) }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-      if (Date.now() >= until) throw Error('Timed out waiting for ' + file + '; check the recorded owner before clearing a stale lock')
-      await delay(120)
-    }
-  }
-  try {
-    await lease.writeFile(text({ pid: process.pid, startedAt: new Date().toISOString() }))
-    return await work()
-  } finally {
-    await lease.close()
-    await rm(file)
   }
 }
 
@@ -218,41 +196,48 @@ export async function ensureRuntime(root: string, version: string, options: {
 } = {}): Promise<Runtime> {
   const dest = installedDir(root, version)
   const read = () => readyRuntime(root, version)
-  if (!options.adoptPackage) {
-    const runtime = await read()
-    if (runtime) return runtime
-  }
-  return withLock(join(root, 'locks', 'cli-' + toolchain + '-' + version + '.lock'), async () => {
-    const old = await read()
-    if (old) {
-      if (options.adoptPackage && old.entry !== await packageEntry(options.adoptPackage, version)) {
-        throw Error('This version already has a valid registration: ' + old.entry)
-      }
-      return old
+  const existing = await read()
+  if (existing) {
+    if (options.adoptPackage && existing.entry !== await packageEntry(options.adoptPackage, version)) {
+      throw Error('This version already has a valid registration: ' + existing.entry)
     }
-    if (options.offline && !options.adoptPackage) throw Error('Offline cache miss: DSH ' + version + ' (' + toolchain + ')')
-    await mkdir(dirname(dest), { recursive: true })
-    const staging = await mkdtemp(join(dirname(dest), '.setup-'))
-    try {
-      const adopted = options.adoptPackage ? await realpath(options.adoptPackage) : undefined
-      if (!adopted) await (options.install ?? installStock)(version, staging, root)
-      const pkg = adopted ?? join(staging, 'node_modules', PACKAGE, 'package.json')
-      const entry = await packageEntry(pkg, version)
-      const found = await actualVersion(entry, root, staging)
-      if (found !== version) throw Error('Expected DSH ' + version + ', executable reported ' + found)
-      const ready: Ready = { format: 1, version, toolchain, kind: adopted ? 'external' : 'managed', entry: adopted ?? 'node_modules/@deepseek-ai/dsh/package.json' }
-      await writeFile(join(staging, 'ready.json'), text(ready))
+    return existing
+  }
+  if (options.offline && !options.adoptPackage) throw Error('Offline cache miss: DSH ' + version + ' (' + toolchain + ')')
+  await mkdir(dirname(dest), { recursive: true })
+  const staging = await mkdtemp(join(dirname(dest), '.setup-'))
+  try {
+    const adopted = options.adoptPackage ? await realpath(options.adoptPackage) : undefined
+    if (!adopted) await (options.install ?? installStock)(version, staging, root)
+    const pkg = adopted ?? join(staging, 'node_modules', PACKAGE, 'package.json')
+    const entry = await packageEntry(pkg, version)
+    const found = await actualVersion(entry, root, staging)
+    if (found !== version) throw Error('Expected DSH ' + version + ', executable reported ' + found)
+    const ready: Ready = { format: 1, version, toolchain, kind: adopted ? 'external' : 'managed', entry: adopted ?? 'node_modules/@deepseek-ai/dsh/package.json' }
+    await writeFile(join(staging, 'ready.json'), text(ready))
+    let runtime: Runtime | undefined
+    let published = false
+    for (let attempt = 0; ; attempt++) {
       try {
-        // Rename a broken cache out of the lookup path before publishing the complete replacement.
-        await rename(dest, join(staging, '.old-install'))
-        await rm(join(staging, '.old-install'), { recursive: true, force: true, maxRetries: 5 })
+        await rename(staging, dest)
+        published = true
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        const code = (error as NodeJS.ErrnoException).code
+        if (!['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES'].includes(code ?? '')) throw error
+        // Another run may have published the same version first, or a broken install blocks the name.
+        runtime = await read()
+        if (runtime) break
+        if (attempt) throw error
+        const stale = join(dirname(dest), '.stale-' + process.pid + '-' + Date.now())
+        await rename(dest, stale)
+        await rm(stale, { recursive: true, force: true, maxRetries: 5 })
+        continue
       }
-      await rename(staging, dest)
-      const runtime = await read()
+      runtime = await read()
       if (!runtime) throw Error('DSH failed verification after entering the cache: ' + dest)
-      return { ...runtime, cache: adopted ? 'ADOPTED' : 'MISS' }
-    } finally { await rm(staging, { recursive: true, force: true, maxRetries: 5 }) }
-  })
+      break
+    }
+    if (!runtime) throw Error('DSH failed verification after entering the cache: ' + dest)
+    return { ...runtime, cache: adopted ? 'ADOPTED' : published ? 'MISS' : 'HIT' }
+  } finally { await rm(staging, { recursive: true, force: true, maxRetries: 5 }) }
 }

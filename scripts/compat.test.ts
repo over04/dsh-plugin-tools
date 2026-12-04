@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { cacheRoot, ensureRuntime, fixtureEnv, matchesHost, withFixture } from './compat-runtime.ts'
+import { cacheRoot, ensureRuntime, fixtureEnv, matchesHost, toolchain, withFixture } from './compat-runtime.ts'
 import { redact } from './compat-smoke.ts'
 import { versionsOf } from './compat.ts'
 
@@ -49,17 +49,16 @@ test('uses one absolute local cache and the DSH prerelease SemVer rules', () => 
   assert.throws(() => versionsOf('latest'), /exact DSH version/)
 })
 
-test('two runners prepare an uncached host once and an offline runner reuses it', async (t) => {
+test('concurrent runs prepare the same host without corrupting it', async (t) => {
   const root = await scratch(t)
-  let installations = 0
-  const install = async (version: string, staging: string) => { installations++; await mockStock(version, staging) }
+  const install = (version: string, staging: string) => mockStock(version, staging)
   const initial = await Promise.all([ensureRuntime(root, version, { install }), ensureRuntime(root, version, { install })])
-  assert.equal(installations, 1)
-  assert.deepEqual(initial.map(r => r.cache).sort(), ['HIT', 'MISS'])
   assert.equal(initial[0].entry, initial[1].entry)
+  assert.ok(initial.every(r => r.cache === 'HIT' || r.cache === 'MISS'))
   assert.equal((await ensureRuntime(root, version, { offline: true })).entry, initial[0].entry)
   await assert.rejects(ensureRuntime(root, '0.2.3-alpha.3', { offline: true, install }), /Offline cache miss/)
-  assert.equal(installations, 1)
+  const dir = join(root, 'runtimes', 'cli', toolchain)
+  assert.deepEqual((await readdir(dir)).filter(name => name.startsWith('.setup-') || name.startsWith('.stale-')), [])
 })
 
 test('a failed setup publishes no ready host and can be retried', async (t) => {
