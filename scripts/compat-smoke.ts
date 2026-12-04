@@ -4,7 +4,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import semver from 'semver'
-import { fixtureEnv, matchesHost, pnpmStore, readJson, record, useSlot } from './compat-runtime.ts'
+import { fixtureEnv, matchesHost, pnpmStore, readJson, record, withFixture } from './compat-runtime.ts'
 import type { Runtime } from './compat-runtime.ts'
 
 const exec = promisify(execFile)
@@ -179,7 +179,7 @@ export async function runSmoke(root: string, runtime: Runtime, target: Target, o
     result.sourceDirty = Boolean(stdout.trim())
   }
   try {
-    await useSlot(root, async (dir) => {
+    await withFixture(root, async (dir) => {
       const env = fixtureEnv(root, dir, offline)
       const run = (list: string[]) => exec(process.execPath, [runtime.entry, ...list], {
         env, cwd: dir, timeout: 420_000, maxBuffer: 16 * 1024 * 1024,

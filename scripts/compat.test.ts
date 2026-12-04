@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { cacheRoot, ensureRuntime, fixtureEnv, matchesHost, useSlot } from './compat-runtime.ts'
+import { cacheRoot, ensureRuntime, fixtureEnv, matchesHost, withFixture } from './compat-runtime.ts'
 import { redact } from './compat-smoke.ts'
 import { versionsOf } from './compat.ts'
 
@@ -70,11 +70,17 @@ test('a failed setup publishes no ready host and can be retried', async (t) => {
   assert.equal(good.cache, 'MISS')
 })
 
-test('the one local slot never overlaps and new runs have no previous profile data', async (t) => {
+test('concurrent runs use separate temporary profiles and clean up', async (t) => {
   const root = await scratch(t), observed: string[] = []
   let running = 0
-  const work = (tag: string) => useSlot(root, async (dir) => {
-    assert.equal(++running, 1)
+  let ready!: () => void
+  const both = new Promise<void>((resolve, reject) => {
+    ready = resolve
+    AbortSignal.timeout(2000).addEventListener('abort', () => reject(new Error('Concurrent run did not start')), { once: true })
+  })
+  const work = (tag: string) => withFixture(root, async (dir) => {
+    if (++running === 2) ready()
+    await both
     assert.deepEqual(await readdir(dir), [])
     const env = fixtureEnv(root, dir, true)
     assert.equal(env.npm_config_offline, 'true')

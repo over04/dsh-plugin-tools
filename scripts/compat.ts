@@ -5,7 +5,7 @@ import type { Dirent } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { browserCache, cacheRoot, corepackHome, ensureRuntime, exactVersion, fixtureEnv, matchesHost, pnpmStore, toolchain, useSlot } from './compat-runtime.ts'
+import { browserCache, cacheRoot, corepackHome, ensureRuntime, exactVersion, fixtureEnv, matchesHost, pnpmStore, toolchain, withFixture } from './compat-runtime.ts'
 import { diagnostic, readTarget, row, runSmoke } from './compat-smoke.ts'
 import { markdownReport } from './compat-report.ts'
 import { projectVersions, readManifest, supportBadge, supportRange } from './project-versions.ts'
@@ -102,10 +102,10 @@ export async function main(argv: string[]): Promise<number> {
     }
     const runtime = await ensureRuntime(root, values.version, { offline: values.offline })
     console.log(runtime.cache, runtime.version, runtime.entry)
-    return useSlot(root, async (dir) => {
+    return withFixture(root, async (dir) => {
       const env = { ...fixtureEnv(root, dir, values.offline ?? false), ...extra,
         DSH_CLI: runtime.entry, DSH_INSTALL_DIR: runtime.packageDir, DSH_PREFIX: runtime.packageDir,
-        DSH_TEST_STORE: pnpmStore(root), DSH_PNPM_STORE: pnpmStore(root), DSH_TEST_SLOT: dir }
+        DSH_TEST_STORE: pnpmStore(root), DSH_PNPM_STORE: pnpmStore(root) }
       return new Promise<number>((accept, reject) => {
         const child = spawn(process.execPath, args.slice(separator + 2), { cwd, env, stdio: 'inherit' })
         child.once('error', reject)

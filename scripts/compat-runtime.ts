@@ -110,14 +110,12 @@ export async function withLock<T>(file: string, work: () => Promise<T>, timeout 
   }
 }
 
-export async function useSlot<T>(root: string, work: (fixture: string) => Promise<T>): Promise<T> {
-  return withLock(join(root, 'locks', 'slot-1.lock'), async () => {
-    const runs = join(root, 'runs')
-    await mkdir(runs, { recursive: true })
-    const fixture = await mkdtemp(join(runs, 'slot-1-'))
-    try { return await work(fixture) }
-    finally { await rm(fixture, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) }
-  })
+export async function withFixture<T>(root: string, work: (fixture: string) => Promise<T>): Promise<T> {
+  const runs = join(root, 'runs')
+  await mkdir(runs, { recursive: true })
+  const fixture = await mkdtemp(join(runs, 'run-'))
+  try { return await work(fixture) }
+  finally { await rm(fixture, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) }
 }
 
 function installedDir(root: string, version: string): string {
