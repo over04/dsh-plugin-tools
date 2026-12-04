@@ -1,0 +1,48 @@
+{
+  "name": "dsh-plugin-tools",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "DSH 插件初始化与本机兼容性工具",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/over04/dsh-plugin-tools.git"
+  },
+  "bin": {
+    "dsh-plugin-tools": "./bin/dsh-plugin-tools.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "templates/plugin/.agents",
+    "templates/plugin/.github",
+    "templates/plugin/AGENTS.md",
+    "templates/plugin/LICENSE",
+    "templates/plugin/README.md",
+    "templates/plugin/cordis.patch.yml",
+    "templates/plugin/docs",
+    "templates/plugin/gitignore.template",
+    "templates/plugin/npm-lock.template.json",
+    "templates/plugin/package.json",
+    "templates/plugin/scripts",
+    "templates/plugin/src",
+    "templates/plugin/tests",
+    "templates/plugin/tsconfig.json"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test scripts/*.test.ts scripts/publish/*.test.ts"
+  },
+  "dependencies": {
+    "semver": "7.7.4"
+  },
+  "devDependencies": {
+    "@types/node": "24.0.0",
+    "@types/semver": "7.7.1",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,116 @@
+name: Publish DSH distribution
+
+on:
+  workflow_call:
+    inputs:
+      index_repository:
+        description: '接收发布同步的索引仓库（OWNER/REPO）'
+        type: string
+        required: true
+      channel:
+        description: 'dev 生成构建，alpha、rc、stable 生成发布版本'
+        type: string
+        default: dev
+      part:
+        description: '版本位，取 major、minor 或 patch；设置时只调整版本号'
+        type: string
+        default: ''
+      runtime:
+        description: '安装后实际加载的文件，以逗号分隔'
+        type: string
+        default: 'lib/index.js,lib/client.js,cordis.patch.yml,package.json,package-lock.json'
+      test:
+        description: 'alpha、rc、stable 发布前运行的测试命令'
+        type: string
+        default: 'npm test --if-present'
+    secrets:
+      DSH_INDEX_SYNC_TOKEN:
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  bump:
+    if: inputs.part != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: dev
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/checkout@v6
+        with:
+          repository: over04/dsh-plugin-tools
+          ref: main
+          path: .plugin-tools
+      - name: Install the publisher
+        run: npm ci --prefix .plugin-tools --ignore-scripts
+      - name: Bump the version
+        env:
+          PART: ${{ inputs.part }}
+        run: node .plugin-tools/scripts/publish/bump.ts --part "$PART"
+      - name: Publish the build for the new version
+        env:
+          RUNTIME: ${{ inputs.runtime }}
+        run: |
+          git fetch --quiet origin dev
+          git checkout --quiet FETCH_HEAD
+          node .plugin-tools/scripts/publish/publish-dsh.ts --channel dev --runtime "$RUNTIME"
+
+  verify:
+    if: inputs.part == ''
+    uses: ./.github/workflows/verify.yml
+    with:
+      runtime: ${{ inputs.runtime }}
+      test: ${{ inputs.channel != 'dev' && inputs.test || '' }}
+      release_compat: ${{ inputs.channel != 'dev' }}
+
+  publish:
+    if: inputs.part == ''
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/checkout@v6
+        with:
+          repository: over04/dsh-plugin-tools
+          ref: main
+          path: .plugin-tools
+      - name: Install the publisher
+        run: npm ci --prefix .plugin-tools --ignore-scripts
+      - name: Publish
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          RUNTIME: ${{ inputs.runtime }}
+        run: node .plugin-tools/scripts/publish/publish-dsh.ts --channel "$CHANNEL" --runtime "$RUNTIME"
+      - name: Sync main to the published commit
+        if: inputs.channel != 'dev'
+        run: git push --quiet --force origin HEAD:refs/heads/main
+      - name: Trigger index sync
+        env:
+          INDEX_SYNC_TOKEN: ${{ secrets.DSH_INDEX_SYNC_TOKEN }}
+          INDEX_REPOSITORY: ${{ inputs.index_repository }}
+        run: |
+          if [ -z "$INDEX_SYNC_TOKEN" ]; then
+            echo "::warning::DSH_INDEX_SYNC_TOKEN 未配置，索引由定时任务补足"
+            exit 0
+          fi
+          curl --silent --show-error --fail-with-body --retry 3 --max-time 20 \
+            --header "Authorization: Bearer $INDEX_SYNC_TOKEN" \
+            --header 'Accept: application/vnd.github+json' \
+            --header 'Content-Type: application/json' \
+            --data '{"ref":"main"}' \
+            "https://api.github.com/repos/$INDEX_REPOSITORY/actions/workflows/sync.yml/dispatches"

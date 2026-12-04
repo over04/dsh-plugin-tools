@@ -1,0 +1,177 @@
+name: Verify plugin sources
+
+on:
+  workflow_call:
+    inputs:
+      runtime:
+        description: '安装后实际加载的文件，以逗号分隔'
+        type: string
+        default: 'lib/index.js,lib/client.js,cordis.patch.yml,package.json,package-lock.json'
+      test:
+        description: '无浏览器的测试命令；留空时只做类型检查与构建'
+        type: string
+        default: 'npm test --if-present'
+      release_compat:
+        description: '运行插件声明的 Web 和 Desktop 专项'
+        type: boolean
+        default: false
+    outputs:
+      sha:
+        description: '被校验的提交'
+        value: ${{ jobs.verify.outputs.sha }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+      web: ${{ steps.suites.outputs.web }}
+      desktop: ${{ steps.suites.outputs.desktop }}
+    steps:
+      - name: Resolve the source commit
+        id: source
+        env:
+          EVENT: ${{ github.event_name }}
+          EVENT_SHA: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            sha="$EVENT_SHA"
+          else
+            sha="$(git ls-remote "https://github.com/$REPOSITORY.git" refs/heads/dev | cut -f1)"
+          fi
+          if ! [[ "$sha" =~ ^[a-f0-9]{40}$ ]]; then
+            echo 'Could not resolve the source commit' >&2
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Typecheck and build
+        timeout-minutes: 12
+        env:
+          TEST: ${{ inputs.test }}
+          RUNTIME: ${{ inputs.runtime }}
+        run: |
+          npm ci
+          npm run typecheck --if-present
+          npm run build
+          git diff --exit-code -- lib/
+          untracked="$(git ls-files --others --exclude-standard -- lib/)"
+          if [ -n "$untracked" ]; then
+            printf 'Untracked build output:\n%s\n' "$untracked" >&2
+            exit 1
+          fi
+          IFS=, read -r -a files <<< "$RUNTIME"
+          for file in "${files[@]}"; do
+            test -f "$file"
+            git ls-files --error-unmatch -- ":(literal)$file" > /dev/null
+          done
+          if [ -n "$TEST" ]; then sh -c "$TEST"; fi
+      - uses: actions/checkout@v6
+        if: inputs.release_compat
+        with:
+          repository: over04/dsh-plugin-tools
+          ref: main
+          path: .plugin-tools
+          persist-credentials: false
+      - run: npm ci --prefix .plugin-tools --ignore-scripts
+        if: inputs.release_compat
+      - name: Select release platform and version pairs
+        if: inputs.release_compat
+        id: suites
+        run: node .plugin-tools/scripts/release-plan.ts
+
+  web:
+    needs: verify
+    if: needs.verify.outputs.web != '' && needs.verify.outputs.web != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.verify.outputs.web || '[]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.22.3'
+          cache: npm
+      - run: npm ci
+      - run: npm install --global pnpm@11.25.0
+      - uses: actions/checkout@v6
+        with:
+          repository: over04/dsh-plugin-tools
+          ref: main
+          path: .plugin-tools
+          persist-credentials: false
+      - run: |
+          printf '\n/.plugin-tools/\n' >> "$(git rev-parse --git-path info/exclude)"
+          npm ci --prefix .plugin-tools --ignore-scripts
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ${{ runner.temp }}/dsh-compat/runtimes
+            ${{ runner.temp }}/dsh-compat/store
+          key: compat-v3-${{ runner.os }}-${{ runner.arch }}-node24.22.3-${{ matrix.version }}-${{ hashFiles('package-lock.json') }}
+      - name: Test DSH ${{ matrix.version }} on ${{ matrix.target }}
+        env:
+          DSH_COMPAT_ROOT: ${{ runner.temp }}/dsh-compat
+          DSH_COMPAT_PNPM_STORE: ${{ runner.temp }}/dsh-compat/store/pnpm
+          DSH_COMPAT_COREPACK_HOME: ${{ runner.temp }}/dsh-compat/store/corepack
+          VERSION: ${{ matrix.version }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          if [ "$KIND" = specialty ]; then
+            npm run build
+            node .plugin-tools/scripts/compat.ts exec --version "$VERSION" -- node --run test:web
+          else
+            node .plugin-tools/scripts/compat.ts run --versions "$VERSION" --out "$RUNNER_TEMP/matrix.jsonl"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.kind == 'install'
+        with:
+          name: dsh-${{ matrix.target }}-${{ matrix.version }}
+          path: ${{ runner.temp }}/matrix.jsonl
+          if-no-files-found: ignore
+
+  desktop:
+    needs: verify
+    if: needs.verify.outputs.desktop != '' && needs.verify.outputs.desktop != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.verify.outputs.desktop || '[]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - uses: over04/dsh-plugin-tools/.github/actions/setup-dsh-desktop@main
+        with:
+          version: ${{ matrix.version }}
+      - run: npm run test:desktop
+        env:
+          DSH_PLUGIN_SPEC: git+https://github.com/${{ github.repository }}.git#${{ needs.verify.outputs.sha }}

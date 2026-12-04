@@ -1,0 +1,58 @@
+name: Set up official DSH Desktop
+description: Install a checksum-pinned official DSH Desktop on Windows or macOS
+inputs:
+  version:
+    description: Exact official Desktop version
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install official Windows Desktop
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        DSH_DESKTOP_VERSION: ${{ inputs.version }}
+        DSH_DESKTOP_RELEASES: ${{ github.action_path }}/releases.json
+      run: |
+        $version = $env:DSH_DESKTOP_VERSION
+        $releases = Get-Content -LiteralPath $env:DSH_DESKTOP_RELEASES -Raw | ConvertFrom-Json -AsHashtable
+        $expected = $releases[$version].windows
+        if (!$expected) { throw "No checksum for official Windows Desktop $version" }
+        $file = Join-Path $env:RUNNER_TEMP 'dsh-installer.exe'
+        $directory = Join-Path $env:RUNNER_TEMP 'DSHDesktopOfficial'
+        curl.exe --fail --location --retry 3 --output $file "https://download.deepseek.com/dsh-desk/bin/win-x64/stable/deepseek-harness-$version-win-x64.exe"
+        if ($LASTEXITCODE) { throw 'Official download failed' }
+        $digest = [Convert]::ToBase64String([Convert]::FromHexString((Get-FileHash $file -Algorithm SHA512).Hash))
+        if ($digest -cne $expected) { throw 'Official feed checksum mismatch' }
+        $setup = Start-Process -FilePath $file -ArgumentList "/S /D=$directory" -Wait -PassThru
+        if ($setup.ExitCode) { throw "Official installer exited $($setup.ExitCode)" }
+        $bin = Join-Path $directory 'DeepSeek Harness.exe'
+        $cli = Join-Path $directory 'resources/runtime/cli/bin/dsh.cmd'
+        if (!(Test-Path $bin) -or !(Test-Path $cli)) { throw 'Expected official application/CLI was not installed' }
+        "DSH_DESKTOP_BIN=$bin" >> $env:GITHUB_ENV
+        "DSH_DESKTOP_CLI=$cli" >> $env:GITHUB_ENV
+    - name: Install official macOS Desktop
+      if: runner.os == 'macOS'
+      shell: bash
+      env:
+        DSH_DESKTOP_VERSION: ${{ inputs.version }}
+        DSH_DESKTOP_RELEASES: ${{ github.action_path }}/releases.json
+      run: |
+        expected="$(node -e 'const v = require(process.env.DSH_DESKTOP_RELEASES)[process.env.DSH_DESKTOP_VERSION]?.macos; if (!v) throw Error("Missing official macOS Desktop checksum"); console.log(v)')"
+        file="$RUNNER_TEMP/dsh-macos.zip"
+        directory="$RUNNER_TEMP/DSHDesktopOfficial"
+        curl --fail --location --retry 3 --output "$file" "https://download.deepseek.com/dsh-desk/bin/mac-arm64/stable/deepseek-harness-${DSH_DESKTOP_VERSION}-mac-arm64.zip"
+        digest="$(openssl dgst -sha512 -binary "$file" | openssl base64 -A)"
+        test "$digest" = "$expected"
+        mkdir "$directory"
+        ditto -x -k "$file" "$directory"
+        app="$(find "$directory" -maxdepth 2 -type d -name '*.app' -print -quit)"
+        test -n "$app"
+        codesign --verify --strict "$app"
+        /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
+        executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+        bin="$app/Contents/MacOS/$executable"
+        cli="$app/Contents/Resources/runtime/cli/bin/dsh"
+        test -x "$bin"
+        test -x "$cli"
+        printf 'DSH_DESKTOP_BIN=%s\nDSH_DESKTOP_CLI=%s\n' "$bin" "$cli" >> "$GITHUB_ENV"

@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import type { TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { cacheRoot, ensureRuntime, fixtureEnv, matchesHost, useSlot } from './compat-runtime.ts'
+import { redact } from './compat-smoke.ts'
+import { versionsOf } from './compat.ts'
+
+const version = '0.2.2-rc.5'
+const cli = fileURLToPath(new URL('./compat.ts', import.meta.url))
+
+async function scratch(t: TestContext): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), 'compat-test-'))
+  t.after(() => rm(root, { force: true, recursive: true }))
+  return root
+}
+
+async function mockStock(reported: string, staging: string, declare = reported): Promise<void> {
+  const pkg = join(staging, 'node_modules', '@deepseek-ai', 'dsh')
+  await mkdir(pkg, { recursive: true })
+  await writeFile(join(pkg, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: declare, bin: { dsh: 'cli.cjs' } }))
+  await writeFile(join(pkg, 'cli.cjs'), 'console.log(' + JSON.stringify(reported) + ')\n')
+}
+
+async function plugin(root: string): Promise<string> {
+  const dir = join(root, 'fixture')
+  await mkdir(dir)
+  await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'dsh-fixture', version: '0.0.1', main: './lib.js',
+    engines: { dsh: version + ' || 0.2.3-alpha.3' }, dsh: { bundle: { patch: './patch.yml' } } }))
+  await writeFile(join(dir, 'lib.js'), 'export const name = "dsh-fixture"\n')
+  await writeFile(join(dir, 'patch.yml'), '[]\n')
+  return dir
+}
+
+test('uses one absolute local cache and the DSH prerelease SemVer rules', () => {
+  const home = join(tmpdir(), 'home'), root = join(home, 'shared')
+  assert.equal(cacheRoot({ DSH_COMPAT_ROOT: root }, home, 'linux'), root)
+  assert.equal(cacheRoot({ XDG_CACHE_HOME: 'relative' }, home, 'linux'), join(home, '.dsh-plugin-tools'))
+  assert.throws(() => cacheRoot({ DSH_COMPAT_ROOT: 'relative' }, home, 'linux'), /must be absolute/)
+  assert.equal(matchesHost('0.2.3-alpha.3', '>=0.2.2-rc.5 <0.3.0-0'), true)
+  assert.equal(matchesHost('0.2.3-alpha.3', version + ' || 0.2.3-alpha.3'), true)
+  assert.equal(matchesHost('0.2.3-alpha.2', version + ' || 0.2.3-alpha.3'), false)
+  assert.deepEqual(versionsOf(version + ', ' + version), [version])
+  assert.throws(() => versionsOf(''), /At least one/)
+  assert.throws(() => versionsOf('latest'), /exact DSH version/)
+})
+
+test('two runners prepare an uncached host once and an offline runner reuses it', async (t) => {
+  const root = await scratch(t)
+  let installations = 0
+  const install = async (version: string, staging: string) => { installations++; await mockStock(version, staging) }
+  const initial = await Promise.all([ensureRuntime(root, version, { install }), ensureRuntime(root, version, { install })])
+  assert.equal(installations, 1)
+  assert.deepEqual(initial.map(r => r.cache).sort(), ['HIT', 'MISS'])
+  assert.equal(initial[0].entry, initial[1].entry)
+  assert.equal((await ensureRuntime(root, version, { offline: true })).entry, initial[0].entry)
+  await assert.rejects(ensureRuntime(root, '0.2.3-alpha.3', { offline: true, install }), /Offline cache miss/)
+  assert.equal(installations, 1)
+})
+
+test('a failed setup publishes no ready host and can be retried', async (t) => {
+  const root = await scratch(t)
+  await assert.rejects(ensureRuntime(root, version, { install: (expected, staging) => mockStock('wrong', staging, expected) }), /executable reported wrong/)
+  await assert.rejects(ensureRuntime(root, version, { offline: true }), /Offline cache miss/)
+  const good = await ensureRuntime(root, version, { install: (expected, staging) => mockStock(expected, staging) })
+  assert.equal(good.cache, 'MISS')
+})
+
+test('the one local slot never overlaps and new runs have no previous profile data', async (t) => {
+  const root = await scratch(t), observed: string[] = []
+  let running = 0
+  const work = (tag: string) => useSlot(root, async (dir) => {
+    assert.equal(++running, 1)
+    assert.deepEqual(await readdir(dir), [])
+    const env = fixtureEnv(root, dir, true)
+    assert.equal(env.npm_config_offline, 'true')
+    observed.push(env.DSH_HOME!)
+    assert.equal(env.HOME, dir)
+    assert.equal(env.DEEPSEEK_API_KEY, undefined)
+    await writeFile(join(dir, 'previous-run.txt'), tag)
+    running--
+  })
+  await Promise.all([work('one'), work('two')])
+  assert.equal(new Set(observed).size, 2)
+  assert.deepEqual(await readdir(join(root, 'runs')), [])
+  assert.equal(redact('url?token=secret\nSet-Cookie: secret'), 'url?token=[redacted]\nSet-Cookie: [redacted]')
+})
+
+test('zero matching rows and an offline setup miss both fail visibly without overwriting results', async (t) => {
+  const root = await scratch(t), dir = await plugin(root)
+  const run = (v: string, output: string, ...extra: string[]) => spawnSync(process.execPath,
+    [cli, 'run', '--versions', v, '--offline', '--plugin', dir, '--out', output, ...extra],
+    { env: { ...process.env, INIT_CWD: root, DSH_COMPAT_ROOT: root }, encoding: 'utf8' })
+  const noMatch = join(root, 'skip.jsonl'), miss = join(root, 'miss.jsonl')
+  assert.equal(run('0.2.3-alpha.2', noMatch, '--allow-outside-range').status, 1)
+  assert.equal(JSON.parse(await readFile(noMatch, 'utf8')).status, 'not-applicable')
+  assert.equal(run(version, miss).status, 1)
+  const saved = await readFile(miss, 'utf8')
+  assert.match(JSON.parse(saved).stages[0].detail, /Offline cache miss/)
+  assert.equal(run(version, miss).status, 1)
+  assert.equal(await readFile(miss, 'utf8'), saved)
+  await assert.rejects(access(join(root, 'runs')))
+})

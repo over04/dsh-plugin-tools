@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": "scripts",
+    "outDir": "lib",
+    "rewriteRelativeImportExtensions": true
+  },
+  "exclude": [
+    "scripts/**/*.test.ts"
+  ]
+}

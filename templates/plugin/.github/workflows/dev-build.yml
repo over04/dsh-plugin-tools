@@ -1,0 +1,16 @@
+name: Build dev
+
+on:
+  push:
+    branches: [dev]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    uses: over04/plugin-index/.github/workflows/publish.yml@main
+    with:
+      channel: dev
+      runtime: 'lib/index.js,lib/client.js,cordis.patch.yml,package.json,package-lock.json'
+    secrets: inherit
