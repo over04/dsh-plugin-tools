@@ -99,6 +99,39 @@ jobs:
       - name: Sync main to the published commit
         if: inputs.channel != 'dev'
         run: git push --quiet --force origin HEAD:refs/heads/main
+
+  sync:
+    needs: [verify, bump, publish]
+    if: ${{ !cancelled() && (needs.bump.result == 'success' || needs.publish.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.verify.outputs.sha || 'dev' }}
+          sparse-checkout: package.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ inputs.index_repository }}
+          ref: main
+          path: .index
+          sparse-checkout: sources.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Check index registration
+        env:
+          INDEX_REPOSITORY: ${{ inputs.index_repository }}
+        run: |
+          set -eu
+          name=$(jq -er .name package.json)
+          if ! jq -e --arg name "$name" --arg repo "$GITHUB_REPOSITORY" 'any(.[]; .name == $name and (.repository | ascii_downcase) == ($repo | ascii_downcase))' .index/sources.json > /dev/null; then
+            echo "::error::${INDEX_REPOSITORY}/sources.json 缺少匹配的登记：${name}（${GITHUB_REPOSITORY}）。"
+            exit 1
+          fi
       - name: Trigger index sync
         env:
           INDEX_SYNC_TOKEN: ${{ secrets.DSH_INDEX_SYNC_TOKEN }}

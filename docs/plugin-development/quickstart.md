@@ -17,7 +17,7 @@
   "scripts": { "typecheck": "tsc --noEmit", "build": "tsc" },
   "devDependencies": { "typescript": "5.9.3" },
   "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
-  "engines": { "dsh": "0.2.2-rc.5 || 0.2.3-alpha.3" }
+  "engines": { "dsh": ">=0.2.2-rc.5 <=0.3.0-rc.4" }
 }
 ```
 

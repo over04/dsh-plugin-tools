@@ -2,7 +2,7 @@
 
 ## 项目配置
 
-- `engines.dsh`：安装范围。`dsh-plugin-tools compat badge` 生成 README 徽章。
+- `engines.dsh`：只填单个版本或一个连续区间。扩大支持范围时移动边界，例如 `>=0.2.2-rc.5 <=0.3.0-rc.4`，包含中间的 alpha、rc 版本。不要用 `||` 拼接测试端点。同步更新锁文件，用 `dsh-plugin-tools compat badge` 生成 README 徽章。
 - `dshTest.webVersions`：Web／CLI 两端的精确版本。未设置时，从 npm 已发布的版本中取两端。
 - `dshTest.desktopVersions`：Desktop 两端的精确版本，须登记[安装包校验值](../../.github/actions/setup-dsh-desktop/releases.json)。
 - `dshTest.targets`：发布时运行的平台。支持五个单项及 `web`、`desktop`、`all`，组合自动去重。

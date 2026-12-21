@@ -7,7 +7,11 @@ export const readManifest = async (dir: string) => record(JSON.parse(await readF
 
 export function supportRange(manifest: Record<string, unknown>): string {
   const range = record(manifest.engines).dsh
-  if (typeof range !== 'string' || !range.trim() || !semver.validRange(range)) throw Error('Declare a valid engines.dsh range')
+  const options: semver.RangeOptions = { includePrerelease: true }
+  if (typeof range !== 'string' || !range.trim() || !semver.validRange(range, options)) throw Error('Declare a valid engines.dsh range')
+  if (range.includes('||') || !semver.minVersion(range, options)) {
+    throw Error('engines.dsh 必须是单个版本或连续区间，例如 >=0.2.2-rc.5 <=0.3.0-rc.4；不要用 || 拼接版本')
+  }
   return range
 }
 

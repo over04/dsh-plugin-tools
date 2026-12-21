@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import semver from 'semver'
+import { supportRange } from '../project-versions.ts'
 
 const DIST = 'refs/heads/dist'
 const TRACKING = 'refs/remotes/origin/dist'
@@ -140,10 +141,12 @@ export function publish(options: {
   const commit = source ?? git(cwd, ['rev-parse', 'HEAD'])
   if (!OID.test(commit)) throw Error('Invalid source commit: ' + commit)
   const manifest = JSON.parse(git(cwd, ['show', commit + ':' + MANIFEST])) as { name: string; version: string }
+  const range = supportRange(manifest)
   const lock = JSON.parse(git(cwd, ['show', commit + ':' + LOCK])) as {
-    version?: string; packages?: Record<string, { version?: string }>
+    version?: string; packages?: Record<string, { version?: string; engines?: { dsh?: string } }>
   }
   if (!lock.packages?.['']) throw Error('Missing root lockfile metadata: ' + commit)
+  if (lock.packages[''].engines?.dsh !== range) throw Error('package-lock.json and package.json disagree on engines.dsh: ' + commit)
   const files = runtime ?? ['lib/index.js', 'lib/client.js', 'cordis.patch.yml', MANIFEST, LOCK]
   const present = new Set(git(cwd, ['ls-tree', '-r', '--name-only', commit, '--', ...files]).split('\n'))
   for (const file of files) if (!present.has(file)) throw Error('Missing runtime file in ' + commit + ': ' + file)

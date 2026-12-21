@@ -3,9 +3,8 @@ import { cp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import semver from 'semver'
 import { record } from './compat-runtime.ts'
-import { supportBadge } from './project-versions.ts'
+import { supportBadge, supportRange } from './project-versions.ts'
 
 const toolRoot = fileURLToPath(new URL('..', import.meta.url))
 const templateDir = 'templates/plugin'
@@ -78,7 +77,7 @@ export async function createPlugin(out: string, name: string, repository: string
   if (!/^[a-z0-9][a-z0-9._-]*$/.test(name) || name === templateName) throw Error('Use a new, lowercase plugin package name')
   repositoryName(repository)
   repositoryName(index)
-  if (!dsh.trim() || !semver.validRange(dsh)) throw Error('Provide a valid --dsh version range')
+  supportRange({ engines: { dsh } })
   const manifest = await loadObject(templateRoot, 'package.json')
   const lock = await loadObject(templateRoot, 'npm-lock.template.json')
   if (manifest.name !== templateName) throw Error('Unexpected built-in plugin template identity')

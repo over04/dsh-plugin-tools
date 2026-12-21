@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import semver from 'semver'
 import { fixtureEnv, matchesHost, pnpmStore, readJson, record, withFixture } from './compat-runtime.ts'
 import type { Runtime } from './compat-runtime.ts'
+import { supportRange } from './project-versions.ts'
 
 const exec = promisify(execFile)
 export const WORKFLOW_MARKER = 'cli-web-smoke'
@@ -41,8 +42,7 @@ export async function readTarget(project: string, spec?: string): Promise<Target
   const { name, version } = manifest
   if (typeof name !== 'string' || !namePattern.test(name)) throw Error('Invalid plugin name in ' + dir)
   if (typeof version !== 'string' || !semver.valid(version)) throw Error('Invalid plugin version in ' + dir)
-  const range = record(manifest.engines).dsh
-  if (typeof range !== 'string' || !range.trim() || !semver.validRange(range)) throw Error('Invalid or missing engines.dsh in ' + dir)
+  const range = supportRange(manifest)
   const dsh = record(manifest.dsh)
   const exports = record(manifest.exports)
   const web = record(dsh.client).platform === 'web'
@@ -186,8 +186,9 @@ export async function runSmoke(root: string, runtime: Runtime, target: Target, o
       })
       const profile = join(env.DSH_HOME!, 'profiles', 'web')
       const manifest = join(profile, 'package.json')
-      const plugin = (verb: string, spec: string) => run(['plugin', '--profile', 'web', verb, spec,
-        '--store-dir', pnpmStore(root), '--ignore-scripts', '--reporter=append-only',
+      // pnpm 10 accepts ignore-scripts on remove only as a configuration option.
+      const plugin = (verb: 'add' | 'remove', spec: string) => run(['plugin', '--profile', 'web', verb, spec,
+        '--store-dir', pnpmStore(root), verb === 'remove' ? '--config.ignore-scripts=true' : '--ignore-scripts', '--reporter=append-only',
         '--config.manage-package-manager-versions=false', ...(offline ? ['--offline'] : [])])
       const stage = async (name: string, act: () => Promise<void>): Promise<boolean> => {
         try { await act(); result.stages.push({ stage: name, status: 'pass' }); return true }

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { cacheRoot, ensureRuntime, fixtureEnv, matchesHost, toolchain, withFixture } from './compat-runtime.ts'
 import { redact } from './compat-smoke.ts'
 import { versionsOf } from './compat.ts'
+import { supportRange } from './project-versions.ts'
 
 const version = '0.2.2-rc.5'
 const cli = fileURLToPath(new URL('./compat.ts', import.meta.url))
@@ -30,11 +31,24 @@ async function plugin(root: string): Promise<string> {
   const dir = join(root, 'fixture')
   await mkdir(dir)
   await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'dsh-fixture', version: '0.0.1', main: './lib.js',
-    engines: { dsh: version + ' || 0.2.3-alpha.3' }, dsh: { bundle: { patch: './patch.yml' } } }))
+    engines: { dsh: version }, dsh: { bundle: { patch: './patch.yml' } } }))
   await writeFile(join(dir, 'lib.js'), 'export const name = "dsh-fixture"\n')
   await writeFile(join(dir, 'patch.yml'), '[]\n')
   return dir
 }
+
+test('plugin declarations cover prereleases between endpoints without gaps', () => {
+  const declared = (dsh: string) => supportRange({ engines: { dsh } })
+  const range = declared('>=0.2.2-rc.5 <=0.3.0-rc.4')
+  for (const v of [version, '0.2.3-alpha.3', '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.3', '0.3.0-rc.4']) {
+    assert.equal(matchesHost(v, range), true, v)
+  }
+  for (const v of ['0.2.2-rc.4', '0.3.0-rc.5', '0.3.0']) assert.equal(matchesHost(v, range), false, v)
+  assert.equal(declared(version), version)
+  assert.throws(() => declared('>=0.2.2-rc.5 <0.3.0-0 || 0.3.0-rc.4'), /连续区间/)
+  assert.throws(() => declared('0.2.2-rc.5 || 0.3.0-rc.4'), /连续区间/)
+  assert.throws(() => declared('>=0.3.0-rc.4 <0.2.2-rc.5'), /连续区间/)
+})
 
 test('uses one absolute local cache and the DSH prerelease SemVer rules', () => {
   const home = join(tmpdir(), 'home'), root = join(home, 'shared')
