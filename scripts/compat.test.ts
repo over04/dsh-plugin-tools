@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { cacheRoot, ensureRuntime, fixtureEnv, matchesHost, toolchain, withFixture } from './compat-runtime.ts'
-import { redact } from './compat-smoke.ts'
+import { pnpmFlags, redact } from './compat-smoke.ts'
 import { versionsOf } from './compat.ts'
 import { supportRange } from './project-versions.ts'
 
@@ -36,6 +36,13 @@ async function plugin(root: string): Promise<string> {
   await writeFile(join(dir, 'patch.yml'), '[]\n')
   return dir
 }
+
+test('pnpm add and remove use supported script and offline flags', () => {
+  assert.deepEqual(pnpmFlags('add', false), ['--ignore-scripts'])
+  assert.deepEqual(pnpmFlags('add', true), ['--ignore-scripts', '--offline'])
+  assert.deepEqual(pnpmFlags('remove', false), ['--config.ignore-scripts=true'])
+  assert.deepEqual(pnpmFlags('remove', true), ['--config.ignore-scripts=true', '--config.offline=true'])
+})
 
 test('plugin declarations cover prereleases between endpoints without gaps', () => {
   const declared = (dsh: string) => supportRange({ engines: { dsh } })

@@ -171,6 +171,13 @@ async function activeBundles(file: string): Promise<unknown[]> {
   return bundles
 }
 
+// pnpm remove accepts these switches only as configuration options.
+export function pnpmFlags(verb: 'add' | 'remove', offline: boolean): string[] {
+  const flags = ['ignore-scripts']
+  if (offline) flags.push('offline')
+  return flags.map(name => verb === 'remove' ? `--config.${name}=true` : `--${name}`)
+}
+
 export async function runSmoke(root: string, runtime: Runtime, target: Target, offline: boolean): Promise<Result> {
   const result = row(target, runtime.version)
   result.runtime = runtime.entry
@@ -186,10 +193,9 @@ export async function runSmoke(root: string, runtime: Runtime, target: Target, o
       })
       const profile = join(env.DSH_HOME!, 'profiles', 'web')
       const manifest = join(profile, 'package.json')
-      // pnpm 10 accepts ignore-scripts on remove only as a configuration option.
       const plugin = (verb: 'add' | 'remove', spec: string) => run(['plugin', '--profile', 'web', verb, spec,
-        '--store-dir', pnpmStore(root), verb === 'remove' ? '--config.ignore-scripts=true' : '--ignore-scripts', '--reporter=append-only',
-        '--config.manage-package-manager-versions=false', ...(offline ? ['--offline'] : [])])
+        '--store-dir', pnpmStore(root), ...pnpmFlags(verb, offline), '--reporter=append-only',
+        '--config.manage-package-manager-versions=false'])
       const stage = async (name: string, act: () => Promise<void>): Promise<boolean> => {
         try { await act(); result.stages.push({ stage: name, status: 'pass' }); return true }
         catch (error) { result.stages.push({ stage: name, status: 'fail', detail: diagnostic(error) }); return false }

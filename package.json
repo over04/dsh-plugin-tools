@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-tools",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "DSH 插件初始化与本机兼容性工具",
   "repository": {
@@ -32,7 +32,7 @@
     "templates/plugin/tsconfig.json"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node scripts/build-id.mjs",
     "prepare": "npm run build",
     "typecheck": "tsc --noEmit",
     "test": "node --test scripts/*.test.ts scripts/publish/*.test.ts"

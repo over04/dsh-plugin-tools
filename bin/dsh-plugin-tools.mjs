@@ -1,9 +1,11 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 
 const [command, ...args] = process.argv.slice(2)
 if (command === '--version' || command === '-v') {
-  console.log(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version)
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  const build = new URL('../lib/build-id', import.meta.url)
+  console.log(existsSync(build) ? version + '+' + readFileSync(build, 'utf8').trim() : version)
 } else if (!command || command === '--help' || command === '-h') {
   console.log('dsh-plugin-tools <init plugin | init index | compat> [options]')
   console.log('dsh-plugin-tools compat --help')
