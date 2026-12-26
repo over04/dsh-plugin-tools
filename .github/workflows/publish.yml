@@ -114,36 +114,23 @@ jobs:
           sparse-checkout: package.json
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - uses: actions/checkout@v6
-        with:
-          repository: ${{ inputs.index_repository }}
-          ref: main
-          path: .index
-          sparse-checkout: sources.json
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-      - name: Check index registration
-        env:
-          INDEX_REPOSITORY: ${{ inputs.index_repository }}
-        run: |
-          set -eu
-          name=$(jq -er .name package.json)
-          if ! jq -e --arg name "$name" --arg repo "$GITHUB_REPOSITORY" 'any(.[]; .name == $name and (.repository | ascii_downcase) == ($repo | ascii_downcase))' .index/sources.json > /dev/null; then
-            echo "::error::${INDEX_REPOSITORY}/sources.json 缺少匹配的登记：${name}（${GITHUB_REPOSITORY}）。"
-            exit 1
-          fi
       - name: Trigger index sync
         env:
           INDEX_SYNC_TOKEN: ${{ secrets.DSH_INDEX_SYNC_TOKEN }}
           INDEX_REPOSITORY: ${{ inputs.index_repository }}
         run: |
+          set -eu
           if [ -z "$INDEX_SYNC_TOKEN" ]; then
-            echo "::warning::DSH_INDEX_SYNC_TOKEN 未配置，索引由定时任务补足"
+            echo "::warning::DSH_INDEX_SYNC_TOKEN 未配置，无法自动登记新插件；已登记插件由定时任务同步"
             exit 0
           fi
+          payload=$(jq -ce --arg repo "$GITHUB_REPOSITORY" '
+            if (.name | type == "string" and length > 0) then
+              {ref: "main", inputs: {plugin_repository: $repo, plugin_name: .name}}
+            else error("Missing plugin package name") end' package.json)
           curl --silent --show-error --fail-with-body --retry 3 --max-time 20 \
             --header "Authorization: Bearer $INDEX_SYNC_TOKEN" \
             --header 'Accept: application/vnd.github+json' \
             --header 'Content-Type: application/json' \
-            --data '{"ref":"main"}' \
+            --data "$payload" \
             "https://api.github.com/repos/$INDEX_REPOSITORY/actions/workflows/sync.yml/dispatches"
